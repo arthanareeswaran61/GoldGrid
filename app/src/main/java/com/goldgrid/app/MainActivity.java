@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
             "(function(){var m=document.querySelector('meta[name=viewport]');"
                     + "if(!m){m=document.createElement('meta');m.name='viewport';"
                     + "(document.head||document.documentElement).appendChild(m);}"
-                    + "if(m.getAttribute('content')!=='width=1440'){m.setAttribute('content','width=1440');"
+                    + "if(m.getAttribute('content')!=='width=1600'){m.setAttribute('content','width=1600');"
                     + "window.dispatchEvent(new Event('resize'));}})();";
     // Runs before the page's own scripts: hide the phone signals (touch screen,
     // small screen, mobile flag) that make iFOREX choose its mobile app.
@@ -64,8 +64,8 @@ public class MainActivity extends Activity {
                     + "dp(Navigator.prototype,'platform','Win32');"
                     + "if(typeof NavigatorUAData!=='undefined'){dp(NavigatorUAData.prototype,'mobile',false);"
                     + "dp(NavigatorUAData.prototype,'platform','Windows');}"
-                    + "dp(Screen.prototype,'width',1440);dp(Screen.prototype,'height',900);"
-                    + "dp(Screen.prototype,'availWidth',1440);dp(Screen.prototype,'availHeight',860);"
+                    + "dp(Screen.prototype,'width',1600);dp(Screen.prototype,'height',900);"
+                    + "dp(Screen.prototype,'availWidth',1600);dp(Screen.prototype,'availHeight',860);"
                     + "['ontouchstart','ontouchend','ontouchmove','ontouchcancel'].forEach(function(k){"
                     + "try{delete Window.prototype[k];}catch(e){}try{delete window[k];}catch(e){}"
                     + "try{delete Document.prototype[k];}catch(e){}try{delete HTMLElement.prototype[k];}catch(e){}"
@@ -79,7 +79,7 @@ public class MainActivity extends Activity {
                     + "if(/(any-)?pointer\\s*:\\s*fine|(any-)?hover\\s*:\\s*hover/.test(s))return fake(true,s);"
                     + "return mm(q);};"
                     + "var vp=function(){var m=document.querySelector('meta[name=viewport]');"
-                    + "if(m&&m.getAttribute('content')!=='width=1440')m.setAttribute('content','width=1440');};"
+                    + "if(m&&m.getAttribute('content')!=='width=1600')m.setAttribute('content','width=1600');};"
                     + "var mo=new MutationObserver(vp);mo.observe(document,{childList:true,subtree:true});"
                     + "window.addEventListener('load',function(){vp();setTimeout(function(){mo.disconnect();},5000);});"
                     + "}catch(e){}})();";
