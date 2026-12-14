@@ -1,0 +1,297 @@
+/*
+ * Gold Grid — order automation injected into the iFOREX web platform.
+ * Talks to the Android app through window.GoldGridAndroid.
+ * Element ids/labels were read from trader.iforex.com/webpl4 (Dec 2026).
+ */
+(function () {
+  if (window.__gg && window.__gg.running) {
+    try { window.GoldGridAndroid.fail("A run is already in progress."); } catch (e) {}
+    return;
+  }
+
+  var A = window.GoldGridAndroid;
+  var stopFlag = false;
+  var resumeFn = null;
+
+  function log(m) { try { A.log(String(m)); } catch (e) { console.log(m); } }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function num(s) { return parseFloat(String(s).replace(/,/g, "")); }
+  function r2(x) { return Math.round(x * 100) / 100; }
+  function same(a, b) { return Math.abs(a - b) < 0.006; }
+
+  function visible(el) {
+    if (!el) return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+  }
+
+  async function waitFor(fn, ms, what) {
+    var t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (stopFlag) throw new Error("Stopped by user.");
+      var v = null;
+      try { v = fn(); } catch (e) { v = null; }
+      if (v) return v;
+      await sleep(150);
+    }
+    throw new Error("Timed out waiting for " + what + ".");
+  }
+
+  function click(el) {
+    el.scrollIntoView({ block: "center", inline: "center" });
+    ["pointerdown", "mousedown", "pointerup", "mouseup"].forEach(function (t) {
+      el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
+    });
+    el.click();
+  }
+
+  function setVal(input, v) {
+    input.focus();
+    var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, String(v));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.blur();
+  }
+
+  function smallest(list) {
+    return list.sort(function (a, b) { return a.innerText.length - b.innerText.length; })[0] || null;
+  }
+
+  function buttonByText(re) {
+    var list = Array.prototype.filter.call(document.querySelectorAll("button"), function (b) {
+      return visible(b) && re.test((b.innerText || "").trim());
+    });
+    return list[0] || null;
+  }
+
+  // The order ticket on the right: the nearest ancestor of the submit button
+  // that also contains the New Deal / Limit Order / Alert tabs.
+  function ticket() {
+    var el = document.getElementById("btnOrder");
+    while (el && !el.querySelector("#btnNewLimit")) el = el.parentElement;
+    return el;
+  }
+
+  function prices() {
+    var t = ticket();
+    var m = t && t.innerText.match(/SELL\s+([\d,]+\.\d+)\s+BUY\s+([\d,]+\.\d+)/);
+    return m ? { sell: num(m[1]), buy: num(m[2]) } : null;
+  }
+
+  function inputNearLabel(root, re) {
+    var labels = Array.prototype.filter.call(root.querySelectorAll("label"), function (l) {
+      return visible(l) && re.test(l.innerText || "");
+    });
+    for (var i = 0; i < labels.length; i++) {
+      var el = labels[i];
+      while (el && el !== root.parentElement) {
+        var inp = el.querySelector("input[type=text], input:not([type])");
+        if (inp && visible(inp)) return inp;
+        el = el.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function rateLabel() {
+    return Array.prototype.filter.call(document.querySelectorAll("label"), function (l) {
+      return visible(l) && /at Rate/.test(l.innerText || "");
+    })[0] || null;
+  }
+
+  function lastNum(s) {
+    var m = String(s || "").match(/[\d,]+\.?\d*/g);
+    return m ? num(m[m.length - 1]) : NaN;
+  }
+
+  // The SELL / BUY price tile in the ticket (deepest element whose text is "SELL 3724.62").
+  function sideTile(side) {
+    var t = ticket();
+    var re = new RegExp("^" + side + "\\s+[\\d,]+\\.\\d+$");
+    var c = Array.prototype.filter.call(t.querySelectorAll("label, button, div, span"), function (e) {
+      return visible(e) && re.test((e.innerText || "").trim());
+    });
+    for (var i = 0; i < c.length; i++) {
+      var inner = false;
+      for (var j = 0; j < c.length; j++) if (i !== j && c[i].contains(c[j])) { inner = true; break; }
+      if (!inner) return c[i];
+    }
+    return null;
+  }
+
+  function successDialog() {
+    var list = Array.prototype.filter.call(document.querySelectorAll("div, section, [role=dialog]"), function (e) {
+      return visible(e) && /added successfully/.test(e.innerText || "") && /TP Level/.test(e.innerText || "");
+    });
+    return smallest(list);
+  }
+
+  async function closeLeftoverPopup() {
+    var ok = buttonByText(/^OK$/);
+    if (ok && successDialog()) { click(ok); await sleep(500); }
+  }
+
+  async function openGold() {
+    var t = ticket();
+    var header = t ? t.innerText.split("\n").slice(0, 6).map(function (s) { return s.trim(); }) : [];
+    if (header.indexOf("Gold") !== -1) return;
+    var leaf = Array.prototype.filter.call(document.querySelectorAll("*"), function (e) {
+      return e.children.length === 0 && visible(e) && (e.innerText || "").trim() === "Gold" && !(t && t.contains(e));
+    })[0];
+    if (!leaf) throw new Error("Gold is not in the visible watchlist. Open the Gold instrument once, then press Start again.");
+    click(leaf);
+    await waitFor(function () {
+      var tt = ticket();
+      return tt && tt.innerText.split("\n").slice(0, 6).some(function (s) { return s.trim() === "Gold"; });
+    }, 8000, "Gold to open in the order ticket");
+  }
+
+  async function setSlTp(btnId, value, kind, side) {
+    click(document.getElementById(btnId));
+    var inp = await waitFor(function () { return inputNearLabel(document.body, /at Rate/); }, 6000, kind + " box");
+    // A buy position closes by selling and vice versa, so the popup must say the opposite side.
+    var expect = side === "BUY" ? /Sell at Rate/ : /Buy at Rate/;
+    var lab = rateLabel();
+    if (!lab || !expect.test(lab.innerText)) {
+      throw new Error("Safety check: the order form is not on " + side + ". Stopped before submitting.");
+    }
+    setVal(inp, value.toFixed(2));
+    await sleep(300);
+    var btn = await waitFor(function () { return buttonByText(new RegExp("^Submit " + kind + "$")); }, 4000, "Submit " + kind + " button");
+    click(btn);
+    await waitFor(function () { return !rateLabel(); }, 5000, kind + " popup to close");
+  }
+
+  function plan(cfg, p) {
+    var out = [];
+    var firstBuy = Math.floor(p.buy - cfg.firstOffset);
+    var firstSell = Math.ceil(p.sell + cfg.firstOffset);
+    for (var i = 0; i < cfg.perSide; i++) {
+      var b = r2(firstBuy - i * cfg.gap);
+      out.push({ side: "BUY", entry: b, sl: r2(b - cfg.sl), tp: r2(b + cfg.tp) });
+    }
+    for (var k = 0; k < cfg.perSide; k++) {
+      var s = r2(firstSell + k * cfg.gap);
+      out.push({ side: "SELL", entry: s, sl: r2(s + cfg.sl), tp: r2(s - cfg.tp) });
+    }
+    return out;
+  }
+
+  function describe(o, cfg) {
+    return o.side + " " + cfg.amount + " oz @ " + o.entry.toFixed(2) +
+      "  SL " + o.sl.toFixed(2) + "  TP " + o.tp.toFixed(2);
+  }
+
+  async function fillOrder(o, cfg) {
+    await closeLeftoverPopup();
+    var tile = sideTile(o.side);
+    if (!tile) throw new Error("Could not find the " + o.side + " button in the order form.");
+    click(tile);
+    await sleep(500);
+
+    var lvl = document.getElementById("jsLimitLevel");
+    setVal(lvl, o.entry.toFixed(2));
+    var amt = inputNearLabel(ticket(), /Amount in/);
+    if (!amt) throw new Error("Could not find the Amount box.");
+    setVal(amt, cfg.amount);
+    await sleep(400);
+
+    await setSlTp("sli-stop-loss", o.sl, "SL", o.side);
+    await setSlTp("sli-take-profit", o.tp, "TP", o.side);
+    await sleep(400);
+
+    var gotEntry = num(document.getElementById("jsLimitLevel").value);
+    if (!same(gotEntry, o.entry)) {
+      throw new Error("iFOREX changed the entry " + o.entry.toFixed(2) + " to " + gotEntry.toFixed(2) +
+        " (too close to market). Increase 'First order offset' and start again.");
+    }
+    if (Math.abs(num(amt.value) - cfg.amount) > 1e-6) throw new Error("The amount did not stay at " + cfg.amount + ".");
+    var gotSl = lastNum(document.getElementById("sli-stop-loss").innerText);
+    var gotTp = lastNum(document.getElementById("sli-take-profit").innerText);
+    if (!same(gotSl, o.sl) || !same(gotTp, o.tp)) {
+      throw new Error("SL/TP did not stick (form shows SL " + gotSl + ", TP " + gotTp + "). Stopped.");
+    }
+  }
+
+  async function submitOrder(o) {
+    click(document.getElementById("btnOrder"));
+    var dlg = await waitFor(successDialog, 12000, "the 'Limit Order added' confirmation");
+    var t = dlg.innerText;
+    var side = (t.match(/\b(Buy|Sell)\s+[\d.]+\s+/i) || [])[1];
+    var rate = (t.match(/Rate:\s*([\d,]+\.\d+)/) || [])[1];
+    var sl = (t.match(/SL Level:\s*([\d,]+\.\d+)/) || [])[1];
+    var tp = (t.match(/TP Level:\s*([\d,]+\.\d+)/) || [])[1];
+    var ok = buttonByText(/^OK$/);
+    if (ok) click(ok);
+    await sleep(600);
+    if (!side || side.toUpperCase() !== o.side || !same(num(rate), o.entry) ||
+        !same(num(sl), o.sl) || !same(num(tp), o.tp)) {
+      throw new Error("Confirmation did not match the plan. Platform shows: " +
+        (side || "?") + " @ " + rate + " SL " + sl + " TP " + tp + ". Check the Limit Orders list.");
+    }
+  }
+
+  function askConfirm(msg) {
+    return new Promise(function (resolve) {
+      resumeFn = resolve;
+      A.confirmOrder(msg);
+    });
+  }
+
+  async function run(cfg) {
+    window.__gg.running = true;
+    stopFlag = false;
+    var placed = 0;
+    try {
+      var isDemo = /DEMO ACCOUNT/.test(document.body.innerText);
+      log("Account on screen: " + (isDemo ? "DEMO" : "REAL"));
+      if (cfg.mode === "demo" && !isDemo) {
+        throw new Error("You chose DEMO, but the platform is on a REAL account (no DEMO ACCOUNT badge). Switch to demo in iFOREX, or choose Real money in the app.");
+      }
+      if (cfg.mode === "real" && isDemo) {
+        throw new Error("You chose REAL money, but the platform shows the DEMO ACCOUNT. Switch accounts in iFOREX, or choose Demo in the app.");
+      }
+
+      await closeLeftoverPopup();
+      await openGold();
+      click(await waitFor(function () { return document.getElementById("btnNewLimit"); }, 8000, "Limit Order tab"));
+      await waitFor(function () { return visible(document.getElementById("jsLimitLevel")); }, 8000, "limit order form");
+
+      var p = await waitFor(prices, 8000, "Gold prices");
+      log("Gold: SELL " + p.sell + "  BUY " + p.buy);
+      var orders = plan(cfg, p);
+      orders.forEach(function (o) { log("Plan: " + describe(o, cfg)); });
+
+      for (var i = 0; i < orders.length; i++) {
+        if (stopFlag) throw new Error("Stopped by user.");
+        var o = orders[i];
+        log("(" + (i + 1) + "/" + orders.length + ") filling " + describe(o, cfg));
+        await fillOrder(o, cfg);
+        if (cfg.dryRun) { log("Dry run: filled, NOT submitted."); await sleep(800); continue; }
+        if (cfg.confirmEach) {
+          var yes = await askConfirm((cfg.mode === "real" ? "REAL MONEY\n" : "Demo\n") + describe(o, cfg));
+          if (stopFlag) throw new Error("Stopped by user.");
+          if (!yes) { log("Skipped by you."); continue; }
+        }
+        await submitOrder(o);
+        placed++;
+        log("Placed: " + describe(o, cfg));
+      }
+      A.done(cfg.dryRun ? "Dry run finished: " + orders.length + " orders filled, none submitted."
+                        : "Finished: " + placed + " order(s) placed.");
+    } catch (e) {
+      A.fail((e && e.message ? e.message : String(e)) + (placed ? " (" + placed + " order(s) were placed before this.)" : ""));
+    } finally {
+      window.__gg.running = false;
+    }
+  }
+
+  window.__gg = {
+    running: false,
+    run: run,
+    stop: function () { stopFlag = true; if (resumeFn) { var f = resumeFn; resumeFn = null; f(false); } },
+    resume: function (v) { if (resumeFn) { var f = resumeFn; resumeFn = null; f(!!v); } },
+    _plan: plan
+  };
+})();
