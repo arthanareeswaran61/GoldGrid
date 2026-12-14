@@ -253,6 +253,16 @@
         throw new Error("You chose REAL money, but the platform shows the DEMO ACCOUNT. Switch accounts in iFOREX, or choose Demo in the app.");
       }
 
+      var desktop = await waitFor(function () {
+        var t = ticket();
+        return t && document.documentElement.clientWidth >= 1000 ? t : null;
+      }, 10000, "the desktop order form").catch(function () { return null; });
+      if (!desktop) {
+        throw new Error("iFOREX is showing its mobile layout, which this app can't drive. " +
+          "Make sure 'Desktop site' is ticked in Settings, press Reload, wait for the full " +
+          "desktop platform (watchlist on the left, order form on the right), then press Start.");
+      }
+
       await closeLeftoverPopup();
       await openGold();
       click(await waitFor(function () { return document.getElementById("btnNewLimit"); }, 8000, "Limit Order tab"));
