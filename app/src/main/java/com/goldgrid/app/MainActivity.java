@@ -26,11 +26,19 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.UserAgentMetadata;
+import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -47,6 +55,34 @@ public class MainActivity extends Activity {
                     + "(document.head||document.documentElement).appendChild(m);}"
                     + "if(m.getAttribute('content')!=='width=1440'){m.setAttribute('content','width=1440');"
                     + "window.dispatchEvent(new Event('resize'));}})();";
+    // Runs before the page's own scripts: hide the phone signals (touch screen,
+    // small screen, mobile flag) that make iFOREX choose its mobile app.
+    private static final String DESKTOP_SPOOF_JS =
+            "(function(){try{"
+                    + "var dp=function(o,k,v){try{Object.defineProperty(o,k,{get:function(){return v;},configurable:true});}catch(e){}};"
+                    + "dp(Navigator.prototype,'maxTouchPoints',0);"
+                    + "dp(Navigator.prototype,'platform','Win32');"
+                    + "if(typeof NavigatorUAData!=='undefined'){dp(NavigatorUAData.prototype,'mobile',false);"
+                    + "dp(NavigatorUAData.prototype,'platform','Windows');}"
+                    + "dp(Screen.prototype,'width',1440);dp(Screen.prototype,'height',900);"
+                    + "dp(Screen.prototype,'availWidth',1440);dp(Screen.prototype,'availHeight',860);"
+                    + "['ontouchstart','ontouchend','ontouchmove','ontouchcancel'].forEach(function(k){"
+                    + "try{delete Window.prototype[k];}catch(e){}try{delete window[k];}catch(e){}"
+                    + "try{delete Document.prototype[k];}catch(e){}try{delete HTMLElement.prototype[k];}catch(e){}"
+                    + "try{delete Element.prototype[k];}catch(e){}});"
+                    + "var mm=window.matchMedia.bind(window);"
+                    + "var fake=function(m,q){return {matches:m,media:q,onchange:null,addListener:function(){},"
+                    + "removeListener:function(){},addEventListener:function(){},removeEventListener:function(){},"
+                    + "dispatchEvent:function(){return false;}};};"
+                    + "window.matchMedia=function(q){var s=String(q);"
+                    + "if(/(any-)?pointer\\s*:\\s*coarse|(any-)?hover\\s*:\\s*none/.test(s))return fake(false,s);"
+                    + "if(/(any-)?pointer\\s*:\\s*fine|(any-)?hover\\s*:\\s*hover/.test(s))return fake(true,s);"
+                    + "return mm(q);};"
+                    + "var vp=function(){var m=document.querySelector('meta[name=viewport]');"
+                    + "if(m&&m.getAttribute('content')!=='width=1440')m.setAttribute('content','width=1440');};"
+                    + "var mo=new MutationObserver(vp);mo.observe(document,{childList:true,subtree:true});"
+                    + "window.addEventListener('load',function(){vp();setTimeout(function(){mo.disconnect();},5000);});"
+                    + "}catch(e){}})();";
 
     private WebView web;
     private LinearLayout settingsPanel;
@@ -59,6 +95,7 @@ public class MainActivity extends Activity {
     private ScrollView logScroll;
     private boolean running = false;
     private boolean ignoreModeChange = false;
+    private ScriptHandler desktopScript;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -174,8 +211,8 @@ public class MainActivity extends Activity {
         cbDesktop.setText("Desktop site (recommended)");
         cbDesktop.setChecked(true);
         cbDesktop.setOnCheckedChangeListener((b, c) -> {
-            web.getSettings().setUserAgentString(c ? DESKTOP_UA : null);
-            web.reload();
+            applyDesktopMode(c);
+            web.loadUrl(PLATFORM_URL);
         });
         settingsPanel.addView(cbDesktop);
 
@@ -218,7 +255,7 @@ public class MainActivity extends Activity {
             web.evaluateJavascript("window.__gg && window.__gg.stop();", null);
             appendLog("Stop requested.");
         });
-        btnReload.setOnClickListener(v -> web.reload());
+        btnReload.setOnClickListener(v -> web.loadUrl(PLATFORM_URL));
         updateStatus();
     }
 
@@ -370,7 +407,7 @@ public class MainActivity extends Activity {
         s.setSupportZoom(true);
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
-        s.setUserAgentString(DESKTOP_UA);
+        applyDesktopMode(true);
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -388,6 +425,35 @@ public class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Bridge(), "GoldGridAndroid");
+    }
+
+    /** Make the web view look like a desktop computer to iFOREX (or undo it). */
+    private void applyDesktopMode(boolean desktop) {
+        WebSettings s = web.getSettings();
+        s.setUserAgentString(desktop ? DESKTOP_UA : null);
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            try {
+                UserAgentMetadata current = WebSettingsCompat.getUserAgentMetadata(s);
+                UserAgentMetadata.Builder b = new UserAgentMetadata.Builder(current).setMobile(!desktop);
+                if (desktop) b.setPlatform("Windows").setPlatformVersion("10.0.0").setModel("");
+                WebSettingsCompat.setUserAgentMetadata(s, b.build());
+            } catch (Exception e) {
+                appendLog("Note: could not change the browser's mobile flag (" + e.getMessage() + ").");
+            }
+        }
+
+        if (desktopScript != null) {
+            desktopScript.remove();
+            desktopScript = null;
+        }
+        if (desktop && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            desktopScript = WebViewCompat.addDocumentStartJavaScript(web, DESKTOP_SPOOF_JS,
+                    new HashSet<>(Arrays.asList("https://*.iforex.com", "https://*.iforex.in")));
+        } else if (desktop) {
+            appendLog("Note: this phone's WebView is old; update 'Android System WebView' "
+                    + "from the Play Store if iFOREX still shows its mobile layout.");
+        }
     }
 
     @Override
