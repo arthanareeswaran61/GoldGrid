@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     private LinearLayout settingsPanel;
     private RadioButton rbDemo;
     private RadioButton rbReal;
+    private RadioButton rbBreakout;
     private EditText etPerSide, etAmount, etGap, etOffset, etSl, etTp;
     private CheckBox cbDryRun, cbConfirm, cbDesktop;
     private Button btnStart, btnStop, btnToggle;
@@ -195,6 +196,24 @@ public class MainActivity extends Activity {
         etOffset = numberField(settingsPanel, "First order offset from price ($)", "5");
         etSl = numberField(settingsPanel, "Stop loss distance ($, min ~4)", "4");
         etTp = numberField(settingsPanel, "Take profit distance ($)", "5.5");
+
+        TextView styleLabel = new TextView(this);
+        styleLabel.setText("Order direction");
+        styleLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        styleLabel.setPadding(0, dp(6), 0, 0);
+        settingsPanel.addView(styleLabel);
+        RadioGroup styleGroup = new RadioGroup(this);
+        styleGroup.setOrientation(RadioGroup.VERTICAL);
+        rbBreakout = new RadioButton(this);
+        rbBreakout.setText("Buy ABOVE price (up), Sell BELOW price (down)");
+        rbBreakout.setId(View.generateViewId());
+        RadioButton rbRange = new RadioButton(this);
+        rbRange.setText("Buy below price (down), Sell above price (up)");
+        rbRange.setId(View.generateViewId());
+        styleGroup.addView(rbBreakout);
+        styleGroup.addView(rbRange);
+        rbBreakout.setChecked(true);
+        settingsPanel.addView(styleGroup);
 
         cbDryRun = new CheckBox(this);
         cbDryRun.setText("Dry run (fill orders but do NOT submit)");
@@ -341,6 +360,7 @@ public class MainActivity extends Activity {
             cfg.put("firstOffset", offset);
             cfg.put("sl", sl);
             cfg.put("tp", tp);
+            cfg.put("style", rbBreakout.isChecked() ? "breakout" : "range");
             cfg.put("dryRun", cbDryRun.isChecked());
             cfg.put("confirmEach", cbConfirm.isChecked());
         } catch (Exception e) {
