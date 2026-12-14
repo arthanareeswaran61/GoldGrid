@@ -39,6 +39,14 @@ public class MainActivity extends Activity {
     private static final String DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    // iFOREX picks its mobile layout from the screen width, so give the page a
+    // desktop-sized viewport. The automation only knows the desktop layout.
+    private static final String DESKTOP_VIEWPORT_JS =
+            "(function(){var m=document.querySelector('meta[name=viewport]');"
+                    + "if(!m){m=document.createElement('meta');m.name='viewport';"
+                    + "(document.head||document.documentElement).appendChild(m);}"
+                    + "if(m.getAttribute('content')!=='width=1440'){m.setAttribute('content','width=1440');"
+                    + "window.dispatchEvent(new Event('resize'));}})();";
 
     private WebView web;
     private LinearLayout settingsPanel;
@@ -332,7 +340,13 @@ public class MainActivity extends Activity {
         setRunning(true);
         tvLog.setText("");
         appendLog("Starting…");
-        web.evaluateJavascript(js + "\n;window.__gg.run(" + cfg.toString() + ");", null);
+        final String script = js + "\n;window.__gg.run(" + cfg.toString() + ");";
+        if (cbDesktop.isChecked()) {
+            web.evaluateJavascript(DESKTOP_VIEWPORT_JS, null);
+            web.postDelayed(() -> web.evaluateJavascript(script, null), 1500);
+        } else {
+            web.evaluateJavascript(script, null);
+        }
     }
 
     private String readAsset(String name) throws Exception {
@@ -362,7 +376,16 @@ public class MainActivity extends Activity {
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
 
-        web.setWebViewClient(new WebViewClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (cbDesktop.isChecked()) {
+                    view.evaluateJavascript(DESKTOP_VIEWPORT_JS, null);
+                    // The platform is a single-page app that can rebuild its <head>; re-apply once more.
+                    view.postDelayed(() -> view.evaluateJavascript(DESKTOP_VIEWPORT_JS, null), 3000);
+                }
+            }
+        });
         web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Bridge(), "GoldGridAndroid");
     }
