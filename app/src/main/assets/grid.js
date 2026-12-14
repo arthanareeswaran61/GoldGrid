@@ -65,11 +65,20 @@
     return list[0] || null;
   }
 
-  // The order ticket on the right: the nearest ancestor of the submit button
-  // that also contains the New Deal / Limit Order / Alert tabs.
+  // iFOREX can have the same id twice (side panel + Gold trade window); use the visible one.
+  function byId(id) {
+    var list = document.querySelectorAll('[id="' + id + '"]');
+    for (var i = 0; i < list.length; i++) if (visible(list[i])) return list[i];
+    return list[0] || null;
+  }
+
+  // The order form: the box around the New Deal / Limit Order / Alert tabs
+  // that also holds the "Amount in Ounces" field. Works on either tab, in the
+  // side panel or in the Gold trade window.
   function ticket() {
-    var el = document.getElementById("btnOrder");
-    while (el && !el.querySelector("#btnNewLimit")) el = el.parentElement;
+    var el = byId("btnNewLimit");
+    if (!el || !visible(el)) return null;
+    while (el && !/Amount in/.test(el.innerText || "")) el = el.parentElement;
     return el;
   }
 
@@ -150,14 +159,14 @@
 
   async function openGold() {
     var t = ticket();
-    var header = t ? t.innerText.split("\n").slice(0, 6).map(function (s) { return s.trim(); }) : [];
-    if (header.indexOf("Gold") !== -1) return;
+    // Already on Gold? (the form shows "Gold" as its title, or "Buy Gold" on New Deal)
+    if (t && /(^|\n)\s*Gold\s*(\n|$)|Buy Gold|Sell Gold/.test(t.innerText || "")) return;
     var leaf = watchlistGold(t);
     if (!leaf) throw new Error("Gold is not in the visible watchlist. Open the Gold instrument once, then press Start again.");
     click(leaf);
     await waitFor(function () {
       var tt = ticket();
-      return tt && tt.innerText.split("\n").slice(0, 6).some(function (s) { return s.trim() === "Gold"; });
+      return tt && /(^|\n)\s*Gold\s*(\n|$)|Buy Gold|Sell Gold/.test(tt.innerText || "");
     }, 8000, "Gold to open in the order ticket");
   }
 
@@ -190,7 +199,7 @@
   }
 
   async function setSlTp(btnId, value, kind, side) {
-    click(document.getElementById(btnId));
+    click(byId(btnId));
     var inp = await waitFor(function () { return inputNearLabel(document.body, /at Rate/); }, 6000, kind + " box");
     // A buy position closes by selling and vice versa, so the popup must say the opposite side.
     var expect = side === "BUY" ? /Sell at Rate/ : /Buy at Rate/;
@@ -230,9 +239,9 @@
   async function ensureLimitForm() {
     if (!(await openTicket())) throw new Error("The order form closed and could not be reopened. Tap Gold in the watchlist and press Start again.");
     await openGold();
-    var tab = document.getElementById("btnNewLimit");
+    var tab = byId("btnNewLimit");
     if (tab && !/active/.test(tab.className)) click(tab);
-    await waitFor(function () { return visible(document.getElementById("jsLimitLevel")); }, 8000, "limit order form");
+    await waitFor(function () { return visible(byId("jsLimitLevel")); }, 8000, "limit order form");
     await sleep(300);
   }
 
@@ -244,7 +253,7 @@
     click(tile);
     await sleep(500);
 
-    var lvl = document.getElementById("jsLimitLevel");
+    var lvl = byId("jsLimitLevel");
     setVal(lvl, o.entry.toFixed(2));
     var amt = inputNearLabel(ticket(), /Amount in/);
     if (!amt) throw new Error("Could not find the Amount box.");
@@ -255,21 +264,21 @@
     await setSlTp("sli-take-profit", o.tp, "TP", o.side);
     await sleep(400);
 
-    var gotEntry = num(document.getElementById("jsLimitLevel").value);
+    var gotEntry = num(byId("jsLimitLevel").value);
     if (!same(gotEntry, o.entry)) {
       throw new Error("iFOREX changed the entry " + o.entry.toFixed(2) + " to " + gotEntry.toFixed(2) +
         " (too close to market). Increase 'First order offset' and start again.");
     }
     if (Math.abs(num(amt.value) - cfg.amount) > 1e-6) throw new Error("The amount did not stay at " + cfg.amount + ".");
-    var gotSl = lastNum(document.getElementById("sli-stop-loss").innerText);
-    var gotTp = lastNum(document.getElementById("sli-take-profit").innerText);
+    var gotSl = lastNum(byId("sli-stop-loss").innerText);
+    var gotTp = lastNum(byId("sli-take-profit").innerText);
     if (!same(gotSl, o.sl) || !same(gotTp, o.tp)) {
       throw new Error("SL/TP did not stick (form shows SL " + gotSl + ", TP " + gotTp + "). Stopped.");
     }
   }
 
   async function submitOrder(o) {
-    click(document.getElementById("btnOrder"));
+    click(byId("btnOrder"));
     var dlg = await waitFor(successDialog, 12000, "the 'Limit Order added' confirmation");
     var t = dlg.innerText;
     var side = (t.match(/\b(Buy|Sell)\s+[\d.]+\s+/i) || [])[1];
@@ -321,8 +330,8 @@
 
       await closeLeftoverPopup();
       await openGold();
-      click(await waitFor(function () { return document.getElementById("btnNewLimit"); }, 8000, "Limit Order tab"));
-      await waitFor(function () { return visible(document.getElementById("jsLimitLevel")); }, 8000, "limit order form");
+      click(await waitFor(function () { return byId("btnNewLimit"); }, 8000, "Limit Order tab"));
+      await waitFor(function () { return visible(byId("jsLimitLevel")); }, 8000, "limit order form");
 
       var p = await waitFor(prices, 8000, "Gold prices");
       log("Gold: SELL " + p.sell + "  BUY " + p.buy);
