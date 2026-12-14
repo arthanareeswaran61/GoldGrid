@@ -108,6 +108,7 @@
   // The SELL / BUY price tile in the ticket (deepest element whose text is "SELL 3724.62").
   function sideTile(side) {
     var t = ticket();
+    if (!t) return null;
     var re = new RegExp("^" + side + "\\s+[\\d,]+\\.\\d+$");
     var c = Array.prototype.filter.call(t.querySelectorAll("label, button, div, span"), function (e) {
       return visible(e) && re.test((e.innerText || "").trim());
@@ -127,6 +128,21 @@
     return smallest(list);
   }
 
+  // "Gold" in the watchlist: the top-most "Gold" label on the page, never one
+  // inside the order form or the Limit Orders / Open Deals list at the bottom.
+  function watchlistGold(exclude) {
+    var tabs = Array.prototype.filter.call(document.querySelectorAll("*"), function (e) {
+      return e.children.length === 0 && visible(e) && /^(Open Deals|Limit Orders(\s*\(\d+\))?)$/.test((e.innerText || "").trim());
+    });
+    var listTop = tabs.length ? Math.min.apply(null, tabs.map(function (e) { return e.getBoundingClientRect().top; })) : Infinity;
+    var c = Array.prototype.filter.call(document.querySelectorAll("*"), function (e) {
+      return e.children.length === 0 && visible(e) && (e.innerText || "").trim() === "Gold" &&
+        !(exclude && exclude.contains(e)) && e.getBoundingClientRect().top < listTop;
+    });
+    c.sort(function (a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+    return c[0] || null;
+  }
+
   async function closeLeftoverPopup() {
     var ok = buttonByText(/^OK$/);
     if (ok && successDialog()) { click(ok); await sleep(500); }
@@ -136,9 +152,7 @@
     var t = ticket();
     var header = t ? t.innerText.split("\n").slice(0, 6).map(function (s) { return s.trim(); }) : [];
     if (header.indexOf("Gold") !== -1) return;
-    var leaf = Array.prototype.filter.call(document.querySelectorAll("*"), function (e) {
-      return e.children.length === 0 && visible(e) && (e.innerText || "").trim() === "Gold" && !(t && t.contains(e));
-    })[0];
+    var leaf = watchlistGold(t);
     if (!leaf) throw new Error("Gold is not in the visible watchlist. Open the Gold instrument once, then press Start again.");
     click(leaf);
     await waitFor(function () {
@@ -156,9 +170,7 @@
     await sleep(1500);                       // page may still be settling after load
     if (ready()) return ready();
 
-    var goldLeaf = Array.prototype.filter.call(document.querySelectorAll("*"), function (e) {
-      return e.children.length === 0 && visible(e) && (e.innerText || "").trim() === "Gold";
-    })[0];
+    var goldLeaf = watchlistGold(null);
     if (goldLeaf) {
       log("Opening Gold from the watchlist…");
       click(goldLeaf);
@@ -213,8 +225,20 @@
       "  SL " + o.sl.toFixed(2) + "  TP " + o.tp.toFixed(2);
   }
 
+  // iFOREX closes the order form after each submitted order, so reopen it
+  // (Gold, Limit Order tab) before every order.
+  async function ensureLimitForm() {
+    if (!(await openTicket())) throw new Error("The order form closed and could not be reopened. Tap Gold in the watchlist and press Start again.");
+    await openGold();
+    var tab = document.getElementById("btnNewLimit");
+    if (tab && !/active/.test(tab.className)) click(tab);
+    await waitFor(function () { return visible(document.getElementById("jsLimitLevel")); }, 8000, "limit order form");
+    await sleep(300);
+  }
+
   async function fillOrder(o, cfg) {
     await closeLeftoverPopup();
+    await ensureLimitForm();
     var tile = sideTile(o.side);
     if (!tile) throw new Error("Could not find the " + o.side + " button in the order form.");
     click(tile);
