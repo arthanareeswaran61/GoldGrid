@@ -147,6 +147,36 @@
     }, 8000, "Gold to open in the order ticket");
   }
 
+  // Make sure the order form (ticket) is showing. iFOREX only shows it once an
+  // instrument is picked, so try tapping Gold in the watchlist, then the
+  // "Click to open a new deal" link.
+  async function openTicket() {
+    var ready = function () { var t = ticket(); return t && visible(t) ? t : null; };
+    if (ready()) return ready();
+    await sleep(1500);                       // page may still be settling after load
+    if (ready()) return ready();
+
+    var goldLeaf = Array.prototype.filter.call(document.querySelectorAll("*"), function (e) {
+      return e.children.length === 0 && visible(e) && (e.innerText || "").trim() === "Gold";
+    })[0];
+    if (goldLeaf) {
+      log("Opening Gold from the watchlist…");
+      click(goldLeaf);
+      var t1 = await waitFor(ready, 6000, "order form").catch(function () { return null; });
+      if (t1) return t1;
+    }
+    var link = Array.prototype.filter.call(document.querySelectorAll("a, button, span, div"), function (e) {
+      return visible(e) && /^Click to open a new deal$/i.test((e.innerText || "").trim());
+    })[0];
+    if (link) {
+      log("Opening a new deal form…");
+      click(link);
+      var t2 = await waitFor(ready, 6000, "order form").catch(function () { return null; });
+      if (t2) return t2;
+    }
+    return null;
+  }
+
   async function setSlTp(btnId, value, kind, side) {
     click(document.getElementById(btnId));
     var inp = await waitFor(function () { return inputNearLabel(document.body, /at Rate/); }, 6000, kind + " box");
@@ -253,14 +283,16 @@
         throw new Error("You chose REAL money, but the platform shows the DEMO ACCOUNT. Switch accounts in iFOREX, or choose Demo in the app.");
       }
 
-      var desktop = await waitFor(function () {
-        var t = ticket();
-        return t && document.documentElement.clientWidth >= 1000 ? t : null;
-      }, 10000, "the desktop order form").catch(function () { return null; });
+      var desktop = await openTicket();
       if (!desktop) {
-        throw new Error("iFOREX is showing its mobile layout, which this app can't drive. " +
-          "Make sure 'Desktop site' is ticked in Settings, press Reload, wait for the full " +
-          "desktop platform (watchlist on the left, order form on the right), then press Start.");
+        var bodyText = document.body.innerText;
+        var looksDesktop = /Open Deals/.test(bodyText) && /Limit Orders/.test(bodyText);
+        throw new Error(looksDesktop
+          ? "Could not open the Gold order form. Tap Gold in the watchlist once so the order form " +
+            "appears on the right, then press Start again. (page width " + document.documentElement.clientWidth + ")"
+          : "iFOREX is showing its mobile layout, which this app can't drive. " +
+            "Make sure 'Desktop site' is ticked in Settings, press Reload, wait for the full " +
+            "desktop platform (watchlist on the left, order form on the right), then press Start.");
       }
 
       await closeLeftoverPopup();
