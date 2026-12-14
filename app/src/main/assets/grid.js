@@ -216,14 +216,18 @@
 
   function plan(cfg, p) {
     var out = [];
-    var firstBuy = Math.floor(p.buy - cfg.firstOffset);
-    var firstSell = Math.ceil(p.sell + cfg.firstOffset);
+    // "breakout": buy entries ABOVE the price going up, sell entries BELOW going down.
+    // "range":    buy entries below the price going down, sell entries above going up.
+    var breakout = cfg.style !== "range";
+    var firstBuy = breakout ? Math.ceil(p.buy + cfg.firstOffset) : Math.floor(p.buy - cfg.firstOffset);
+    var firstSell = breakout ? Math.floor(p.sell - cfg.firstOffset) : Math.ceil(p.sell + cfg.firstOffset);
+    var dir = breakout ? 1 : -1;
     for (var i = 0; i < cfg.perSide; i++) {
-      var b = r2(firstBuy - i * cfg.gap);
+      var b = r2(firstBuy + dir * i * cfg.gap);
       out.push({ side: "BUY", entry: b, sl: r2(b - cfg.sl), tp: r2(b + cfg.tp) });
     }
     for (var k = 0; k < cfg.perSide; k++) {
-      var s = r2(firstSell + k * cfg.gap);
+      var s = r2(firstSell - dir * k * cfg.gap);
       out.push({ side: "SELL", entry: s, sl: r2(s + cfg.sl), tp: r2(s - cfg.tp) });
     }
     return out;
